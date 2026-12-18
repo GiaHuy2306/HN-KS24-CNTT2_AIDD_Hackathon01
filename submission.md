@@ -1,8 +1,8 @@
 # PHIẾU NỘP BÀI – HACKATHON 01
 
 - **Mã đề:** 03
-- **Họ và tên:** (Điền họ tên của bạn)
-- **Lớp:** (Điền tên lớp của bạn)
+- **Họ và tên:** Nguyễn Công Gia Huy
+- **Lớp:** CNTT2
 - **Link repository GitHub:** (Điền link repository GitHub sau khi push)
 - **Hệ điều hành:** Windows
 - **Phiên bản Java, Node.js:** Java 17.0.12, Node.js v22.20.0
