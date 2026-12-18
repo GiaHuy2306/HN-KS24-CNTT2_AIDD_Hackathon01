@@ -4,6 +4,7 @@ import com.fitslot.dto.CreateBookingRequest;
 import com.fitslot.exception.ApiException;
 import com.fitslot.model.Booking;
 import com.fitslot.model.BookingStatus;
+import com.fitslot.model.CancelledBy;
 import com.fitslot.model.ClassCategory;
 import com.fitslot.model.RescheduleLog;
 import com.fitslot.model.Trainer;
@@ -12,7 +13,10 @@ import com.fitslot.repository.RescheduleLogRepository;
 import com.fitslot.repository.TrainerRepository;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
@@ -245,5 +249,100 @@ public class BookingService {
 
     List<RescheduleLog> history = rescheduleLogRepository.findByBookingIdOrderByIdAsc(bookingId);
     return Map.of("booking", saved, "fee", fee, "history", history);
+  }
+
+  public Booking cancelBooking(Long bookingId, String rawCancelledBy) {
+    Booking booking = findBooking(bookingId);
+    if (booking.getStatus() != BookingStatus.BOOKED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BOOKED sessions can be cancelled");
+    }
+    if (rawCancelledBy == null || rawCancelledBy.isBlank()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "cancelledBy is required (MEMBER or GYM)");
+    }
+    CancelledBy cancelledBy;
+    try {
+      cancelledBy = CancelledBy.valueOf(rawCancelledBy.trim());
+    } catch (IllegalArgumentException ex) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "cancelledBy must be MEMBER or GYM");
+    }
+
+    LocalDate today = getToday();
+    int cancelFee;
+    int refundAmount;
+    if (cancelledBy == CancelledBy.MEMBER) {
+      long daysNotice = ChronoUnit.DAYS.between(today, booking.getSessionDate());
+      int feePercent = daysNotice >= 3 ? 0 : (daysNotice >= 1 ? 30 : 50);
+      cancelFee = roundToThousand(booking.getPrice(), feePercent);
+      refundAmount = booking.getPrice() - cancelFee;
+    } else {
+      cancelFee = 0;
+      refundAmount = booking.getPrice() + booking.getRescheduleFee();
+    }
+
+    booking.setStatus(BookingStatus.CANCELLED);
+    booking.setCancelledBy(cancelledBy);
+    booking.setCancelledDate(today);
+    booking.setCancelFee(cancelFee);
+    booking.setRefundAmount(refundAmount);
+    return bookingRepository.save(booking);
+  }
+
+  public Booking markNoShow(Long bookingId) {
+    Booking booking = findBooking(bookingId);
+    if (booking.getStatus() != BookingStatus.BOOKED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BOOKED sessions can be marked as no-show");
+    }
+    LocalDate today = getToday();
+    if (!booking.getSessionDate().isBefore(today)) {
+      throw new ApiException(HttpStatus.CONFLICT, "No-show can only be marked after the session date");
+    }
+    booking.setStatus(BookingStatus.CANCELLED);
+    booking.setCancelledBy(CancelledBy.MEMBER);
+    booking.setCancelledDate(today);
+    booking.setCancelFee(booking.getPrice());
+    booking.setRefundAmount(0);
+    return bookingRepository.save(booking);
+  }
+
+  public Map<String, Object> getMonthlyReport(String rawMonth) {
+    if (rawMonth == null || !rawMonth.matches("^\\d{4}-\\d{2}$")) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "month must be a valid YYYY-MM value");
+    }
+    YearMonth targetMonth;
+    try {
+      targetMonth = YearMonth.parse(rawMonth);
+    } catch (DateTimeParseException ex) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "month is not a valid YYYY-MM value");
+    }
+
+    List<Booking> monthBookings = bookingRepository.findAllByOrderBySessionDateAscStartTimeAscIdAsc().stream()
+        .filter(b -> YearMonth.from(b.getSessionDate()).equals(targetMonth))
+        .toList();
+
+    List<Map<String, Object>> categories = new ArrayList<>();
+    for (ClassCategory category : ClassCategory.values()) {
+      int checkedInCount = 0;
+      int cancelledCount = 0;
+      int revenue = 0;
+      for (Booking b : monthBookings) {
+        if (b.getTrainer().getCategory() != category) {
+          continue;
+        }
+        if (b.getStatus() == BookingStatus.CHECKED_IN) {
+          checkedInCount++;
+          revenue += b.getPrice() + b.getRescheduleFee() - b.getRefundAmount();
+        } else if (b.getStatus() == BookingStatus.CANCELLED) {
+          cancelledCount++;
+          revenue += b.getPrice() + b.getRescheduleFee() - b.getRefundAmount();
+        }
+      }
+      categories.add(Map.of(
+          "category", category.name(),
+          "checkedInCount", checkedInCount,
+          "cancelledCount", cancelledCount,
+          "revenue", revenue));
+    }
+
+    return Map.of("month", targetMonth.toString(), "categories", categories);
   }
 }

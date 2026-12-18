@@ -1,5 +1,16 @@
 import { useEffect, useState } from "react";
-import { checkInBooking, createBooking, fetchBookingDetail, fetchBookings, fetchHealth, fetchTrainers, rescheduleBooking } from "./api/bookingsApi";
+import {
+  cancelBooking,
+  checkInBooking,
+  createBooking,
+  fetchBookingDetail,
+  fetchBookings,
+  fetchHealth,
+  fetchMonthlyReport,
+  fetchTrainers,
+  markNoShow,
+  rescheduleBooking,
+} from "./api/bookingsApi";
 
 const INITIAL_FORM = {
   trainerId: "1",
@@ -32,6 +43,10 @@ export default function App() {
   const [rescheduleTarget, setRescheduleTarget] = useState(null);
   const [rescheduleForm, setRescheduleForm] = useState({ newDate: "", newStartTime: "" });
   const [historyModal, setHistoryModal] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancelBy, setCancelBy] = useState("MEMBER");
+  const [reportMonth, setReportMonth] = useState("2026-12");
+  const [report, setReport] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -43,8 +58,18 @@ export default function App() {
     }
   }
 
+  async function loadReport(month = reportMonth) {
+    try {
+      const data = await fetchMonthlyReport(month);
+      setReport(data);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
   useEffect(() => {
     refreshList();
+    loadReport("2026-12");
     fetchTrainers()
       .then((data) => setTrainers(data.trainers))
       .catch((err) => setBanner({ type: "err", text: err.message }));
@@ -103,6 +128,37 @@ export default function App() {
     try {
       const data = await fetchBookingDetail(bookingId);
       setHistoryModal(data);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleCancelSubmit(event) {
+    event.preventDefault();
+    if (!cancelTarget) return;
+    try {
+      const data = await cancelBooking(cancelTarget.id, cancelBy);
+      const b = data.booking;
+      setBanner({
+        type: "ok",
+        text: `Đã huỷ buổi #${b.id} (${b.cancelledBy}) · Phạt: ${money(b.cancelFee)} · Hoàn: ${money(b.refundAmount)}`,
+      });
+      setCancelTarget(null);
+      await Promise.all([refreshList(), loadReport()]);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleNoShow(bookingId) {
+    try {
+      const data = await markNoShow(bookingId);
+      const b = data.booking;
+      setBanner({
+        type: "ok",
+        text: `Đã ghi nhận vắng mặt buổi #${b.id} · Phạt: ${money(b.cancelFee)} · Hoàn: ${money(b.refundAmount)}`,
+      });
+      await Promise.all([refreshList(), loadReport()]);
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -183,6 +239,14 @@ export default function App() {
                         <button type="button" onClick={() => openReschedule(booking)}>
                           Đổi lịch
                         </button>
+                        <button type="button" onClick={() => { setCancelTarget(booking); setCancelBy("MEMBER"); }}>
+                          Huỷ
+                        </button>
+                        {today !== "..." && booking.sessionDate < today && (
+                          <button type="button" onClick={() => handleNoShow(booking.id)}>
+                            Vắng mặt
+                          </button>
+                        )}
                       </>
                     )}
                     <button type="button" onClick={() => handleViewHistory(booking.id)}>
@@ -256,6 +320,58 @@ export default function App() {
           )}
         </div>
       )}
+
+      {cancelTarget && (
+        <div className="card">
+          <h3>Huỷ buổi #{cancelTarget.id} ({cancelTarget.memberName} - {cancelTarget.sessionDate})</h3>
+          <form className="form-grid" onSubmit={handleCancelSubmit}>
+            <label>
+              Bên huỷ{" "}
+              <select value={cancelBy} onChange={(e) => setCancelBy(e.target.value)}>
+                <option value="MEMBER">Học viên huỷ (MEMBER)</option>
+                <option value="GYM">Phòng tập huỷ (GYM)</option>
+              </select>
+            </label>
+            <div style={{ display: "flex", gap: "8px", alignItems: "end" }}>
+              <button type="submit">Xác nhận huỷ</button>
+              <button type="button" onClick={() => setCancelTarget(null)}>Đóng</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <div className="card">
+        <h3>Báo cáo theo tháng</h3>
+        <div className="filter-row">
+          <input
+            type="month"
+            value={reportMonth}
+            onChange={(e) => setReportMonth(e.target.value)}
+          />
+          <button type="button" onClick={() => loadReport(reportMonth)}>
+            Xem báo cáo
+          </button>
+        </div>
+        {report && (
+          <table>
+            <thead>
+              <tr>
+                <th>Loại lớp</th><th>Số buổi đã tập</th><th>Số buổi bị huỷ</th><th>Doanh thu</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.categories.map((row) => (
+                <tr key={row.category}>
+                  <td>{CATEGORY_LABELS[row.category] || row.category}</td>
+                  <td>{row.checkedInCount}</td>
+                  <td>{row.cancelledCount}</td>
+                  <td>{money(row.revenue)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 }
