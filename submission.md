@@ -3,7 +3,7 @@
 - **Mã đề:** 03
 - **Họ và tên:** Nguyễn Công Gia Huy
 - **Lớp:** CNTT2
-- **Link repository GitHub:** (Điền link repository GitHub sau khi push)
+- **Link repository GitHub:** https://github.com/GiaHuy2306/HN-KS24-CNTT2_AIDD_Hackathon01
 - **Hệ điều hành:** Windows
 - **Phiên bản Java, Node.js:** Java 17.0.12, Node.js v22.20.0
 
